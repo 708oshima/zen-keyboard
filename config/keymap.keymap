@@ -5,14 +5,31 @@
 #include <dt-bindings/zmk/pointing.h>
 
 / {
+    macros {
+        zen_macro_0: zen_macro_0 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <15>;
+            wait-ms = <15>;
+            bindings = <&macro_press &kp LCTL>
+                , <&macro_tap &kp TAB>
+                , <&macro_release &kp LCTL>;
+        };
+        zen_macro_1: zen_macro_1 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <15>;
+            wait-ms = <15>;
+            bindings = <&macro_press &kp LCTL>
+                , <&macro_press &kp LSFT>
+                , <&macro_tap &kp TAB>
+                , <&macro_release &kp LSFT>
+                , <&macro_release &kp LCTL>;
+        };
+    };
+
     combos {
         compatible = "zmk,combos";
-
-        bt_clear {
-            bindings = <&bt BT_CLR>;
-            key-positions = <28 29>;
-            layers = <2>;
-        };
     };
 
     keymap {
@@ -20,65 +37,65 @@
 
         layer_0 {
             bindings = <
-&kp TAB    &kp Q       &kp W             &kp E     &kp R             &kp T  &kp Y              &kp U      &kp I  &kp O           &kp P           &kp BSPC
-&mo 5      &kp A       &kp S             &kp D     &kp F             &kp G  &kp H              &kp J      &kp K  &kp L           &kp MINUS       &kp ENTER
-&kp LSHFT  &kp Z       &kp X             &kp C     &kp V             &kp B  &kp DOUBLE_QUOTES  &kp AT     &kp N  &kp M           &kp COMMA       &kp DOT          &kp UP_ARROW  &mt RSHFT QUESTION
-&mo 2      &kp ESCAPE  &kp LEFT_CONTROL  &kp LALT  &kp LEFT_COMMAND  &mo 2  &kp SPACE          &kp SPACE  &mo 3  &kp LEFT_ARROW  &kp DOWN_ARROW  &kp RIGHT_ARROW
-            >;
+&kp ESC &kp Q &kp W &kp E &kp R &kp T &kp Y &kp U &kp I &kp O &kp P &kp DEL
+&lt 3 TAB &kp A &kp S &kp D &kp F &kp G &kp H &kp J &kp K &kp L &lt 3 MINUS &kp SQT
+&kp LSFT &kp Z &kp X &kp C &kp V &kp B &kp LS(SQT) &kp RET &kp N &kp M &kp CMMA &kp DOT &kp UP &kp FSLH
+&kp LCMD &kp LALT &mo 2 &mo 3 &lt 1 LANG2 &kp LCTL &kp SPC &kp BKSP &lt 2 LANG1 &kp LARW &kp DARW &kp RARW
+                >;
         };
 
         layer_1 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans  &trans                &mkp LCLK  &mo 4             &mkp RCLK  &trans                 &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &kp RG(LEFT_BRACKET)  &mkp MB1   &mkp MB3          &mkp MB2   &kp RG(RIGHT_BRACKET)  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans                &trans     &kp LC(UP_ARROW)  &trans     &trans                 &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans                &trans     &trans            &trans     &trans                 &trans
-            >;
+&trans &kp KP_N1 &kp KP_N2 &kp KP_N3 &kp KP_N4 &kp KP_N5 &kp KP_N6 &kp KP_N7 &kp KP_N8 &kp KP_N9 &kp KP_N0 &kp KMLT
+&trans &trans &trans &trans &kp LA(LS(U)) &trans &kp KP_DOT &kp KP_N4 &kp KP_N5 &kp KP_N6 &trans &kp KPLS
+&trans &kp LC(Z) &kp LC(V) &kp LC(C) &kp LC(V) &trans &trans &trans &kp NUM_LOCK &kp KP_N1 &kp KP_N2 &kp KP_N3 &trans &kp KDIV
+&trans &trans &trans &trans &trans &trans &trans &trans &kp KP_N0 &trans &trans &trans
+                >;
         };
 
         layer_2 {
             bindings = <
-&kp ESCAPE  &kp N1    &kp N2  &kp N3    &kp N4      &kp N5     &kp N6     &kp N7         &kp N8     &kp N9                &kp N0                 &kp DELETE
-&trans      &kp EXCL  &kp AT  &kp HASH  &kp DOLLAR  &kp PRCNT  &kp CARET  &kp AMPERSAND  &kp ASTRK  &kp LEFT_PARENTHESIS  &kp RIGHT_PARENTHESIS  &trans
-&trans      &trans    &trans  &trans    &trans      &trans     &trans     &trans         &kp TILDE  &kp LEFT_BRACE        &kp RIGHT_BRACE        &kp LEFT_BRACKET  &kp RIGHT_BRACKET  &kp SLASH
-&trans      &trans    &trans  &trans    &trans      &trans     &trans     &trans         &trans     &trans                &trans                 &trans
-            >;
+&trans &kp LS(N7) &kp LS(N2) &kp LS(N1) &none &kp LS(EQL) &kp INT3 &kp LS(INT1) &kp LS(N8) &kp LS(N9) &kp LS(N5) &trans
+&trans &kp LBKT &kp LS(SQT) &kp LS(N4) &none &none &kp LS(N3) &kp LS(INT3) &kp RBKT &kp BSLH &kp LS(SCLN) &kp SCLN
+&trans &none &none &kp EQL &none &kp LS(LBKT) &trans &trans &kp LS(N6) &none &kp LS(RBKT) &kp LS(BSLH) &kp PGUP &kp INT1
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &kp HOME &kp PGDN &kp END
+                >;
         };
 
         layer_3 {
             bindings = <
-&trans        &kp F1        &kp F2        &kp F3        &kp F4        &kp F5      &trans          &kp FSLH  &kp ASTRK  &kp KP_NUMBER_7  &kp KP_NUMBER_8  &kp KP_NUMBER_9
-&trans        &kp F6        &kp F7        &kp F8        &kp F9        &kp F10     &kp HOME        &trans    &kp MINUS  &kp KP_NUMBER_4  &kp KP_NUMBER_5  &kp KP_NUMBER_6
-&trans        &kp F11       &kp F12       &out OUT_USB  &out OUT_BLE  &bt BT_NXT  &bt BT_CLR_ALL  &trans    &kp END    &trans           &kp GRAVE        &kp KP_NUMBER_1  &kp KP_NUMBER_2  &kp KP_NUMBER_3
-&bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &bt BT_SEL 3  &bt BT_SEL 4  &trans      &trans          &trans    &trans     &kp KP_NUMBER_0  &kp DOT          &kp EQUAL
-            >;
+&trans &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &kp F6 &kp F7 &kp F8 &kp F9 &kp F10 &trans
+&trans &none &none &none &none &none &none &mkp MB1 &mkp MB3 &mkp MB2 &trans &trans
+&trans &kp F11 &kp F12 &kp F13 &kp F14 &kp F15 &bt BT_CLR_ALL &bt BT_SEL 1 &none &zen_macro_1 &none &zen_macro_0 &trans &trans
+&trans &trans &trans &trans &trans &trans &zen_unlock &bt BT_SEL 0 &bt BT_SEL 2 &trans &trans &trans
+                >;
         };
 
         layer_4 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-            >;
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+                >;
         };
 
         layer_5 {
             bindings = <
-&kp ESC  &kp F1  &kp F2  &kp F3  &kp F4  &kp F5  &kp F6  &kp F7  &kp F8  &kp F9  &kp F10  &kp F12
-&trans   &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans   &zen_unlock
-&trans   &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans   &trans   &trans  &trans
-&trans   &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans   &trans
-            >;
+&kp ESC &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &kp F6 &kp F7 &kp F8 &kp F9 &kp F10 &kp F12
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &zen_unlock
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+                >;
         };
 
         layer_6 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-            >;
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+                >;
         };
     };
 };
