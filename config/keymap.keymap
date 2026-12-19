@@ -48,7 +48,7 @@
             bindings = <
 &trans &kp KP_N1 &kp KP_N2 &kp KP_N3 &kp KP_N4 &kp KP_N5 &kp KP_N6 &kp KP_N7 &kp KP_N8 &kp KP_N9 &kp KP_N0 &kp KMLT
 &trans &trans &trans &trans &kp LA(LS(U)) &trans &kp KP_DOT &kp KP_N4 &kp KP_N5 &kp KP_N6 &trans &kp KPLS
-&trans &kp LC(Z) &kp LC(V) &kp LC(C) &kp LC(V) &trans &trans &trans &kp NUM_LOCK &kp KP_N1 &kp KP_N2 &kp KP_N3 &trans &kp KDIV
+&trans &kp LC(Z) &kp LC(V) &kp LC(C) &kp LC(V) &trans &trans &trans &kp KP_NUMLOCK &kp KP_N1 &kp KP_N2 &kp KP_N3 &trans &kp KDIV
 &trans &trans &trans &trans &trans &trans &trans &trans &kp KP_N0 &trans &trans &trans
                 >;
         };
