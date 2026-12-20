@@ -33,7 +33,7 @@
             <&zip_xy_to_scroll_mapper>,
             <&zen_scroll_y_scaler 0 1>,
             <&zen_pointer_live_scale>,
-            <&scroll_scaler 1 28>;
+            <&scroll_scaler 1 14>;
     };
 
     vertical_scroller {
@@ -43,7 +43,7 @@
             <&zip_xy_to_scroll_mapper>,
             <&zen_scroll_x_scaler 0 1>,
             <&zen_pointer_live_scale>,
-            <&scroll_scaler 1 28>;
+            <&scroll_scaler 1 14>;
     };
 
 };
