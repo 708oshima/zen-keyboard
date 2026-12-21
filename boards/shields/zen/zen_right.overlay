@@ -34,7 +34,6 @@
     horizontal_scroller {
         layers = <6>;
         input-processors =
-            <&zip_xy_transform (INPUT_TRANSFORM_XY_SWAP)>,
             <&zip_xy_to_scroll_mapper>,
             <&zen_scroll_y_scaler 0 1>,
             <&zen_pointer_live_scale>,
