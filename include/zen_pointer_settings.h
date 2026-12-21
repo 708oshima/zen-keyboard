@@ -56,6 +56,7 @@ const struct zen_pointer_settings_payload *zen_pointer_settings_payload(void);
 /* zen_pointer_settings_is_valid_payload() lives in zen_config_codec.h, with
  * the encode/decode it has to agree with. */
 bool zen_pointer_settings_loaded(void);
+void zen_auto_mouse_disable(void);
 int zen_pointer_settings_reset_to_defaults(void);
 int zen_pointer_settings_apply_payload(const struct zen_pointer_settings_payload *payload, bool persist);
 int zen_pointer_settings_copy_payload(struct zen_pointer_settings_payload *payload_out);

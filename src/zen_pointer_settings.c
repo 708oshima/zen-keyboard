@@ -124,6 +124,12 @@ int zen_pointer_settings_apply_payload(const struct zen_pointer_settings_payload
     }
 
     active_payload = *payload;
+#if defined(CONFIG_DT_HAS_ZEN_INPUT_PROCESSOR_AUTO_MOUSE_ENABLED) && \
+    (!defined(CONFIG_ZMK_SPLIT) || defined(CONFIG_ZMK_SPLIT_ROLE_CENTRAL))
+    if (!active_payload.auto_mouse_enabled) {
+        zen_auto_mouse_disable();
+    }
+#endif
     payload_loaded = true;
 
     if (!persist) {

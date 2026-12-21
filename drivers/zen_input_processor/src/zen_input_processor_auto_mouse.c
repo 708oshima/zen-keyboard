@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Holds a layer on while the pointing device is moving, like ZMK's
-// zmk,input-processor-temp-layer -- but with the on/off switch, the timeout
-// and the after-a-keystroke guard read from zen_pointer_settings at each
-// event, so the Configurator can change them without a rebuild. ZMK's version
-// takes all three from devicetree, which is why it could not be used here.
-//
-// Behaviour matches what the devicetree used to hardcode
-// (zip_temp_layer 1 500): pointer motion turns the layer on, it goes off once
-// the ball has been still for the timeout, and only LANG1/LANG2 presses
-// explicitly dismiss it. The guard window is the one genuinely new knob, and it
-// defaults to 0, which is the old behaviour.
+// Phase 3 trial: use a fixed inactivity deadline without changing the
+// Configurator payload or saved amBack. Only cursor motion can activate AML.
+// Wheel output and mouse button transitions extend an existing session.
+#define AML_IDLE_MS 30000
 
 #define DT_DRV_COMPAT zen_input_processor_auto_mouse
 
@@ -62,6 +55,7 @@ struct zen_auto_mouse_data {
     /* Whether *we* turned the layer on. Something else activating the same
      * layer is not ours to turn off again. */
     bool active;
+    uint8_t buttons; /* Physical state persists across explicit dismissal. */
     /* Uptime at which the layer should come off, extended by every motion
      * event. The work item below chases this rather than being rescheduled on
      * every single report. */
@@ -85,7 +79,16 @@ static void auto_mouse_work_cb(struct k_work *work) {
     }
 
     const int64_t now = k_uptime_get();
+    if (!zen_pointer_settings_payload()->auto_mouse_enabled) {
+        data->off_at = 0;
+    }
     const int64_t remaining = data->off_at - now;
+    /* A release rearms the timer. Zero is an explicit cancellation and
+     * takes precedence even in the middle of a drag. */
+    if (data->active && data->off_at != 0 && remaining <= 0 && data->buttons) {
+        k_mutex_unlock(&data->lock);
+        return;
+    }
 
     if (remaining > 0) {
         if (!data->active) {
@@ -114,22 +117,6 @@ static void auto_mouse_work_cb(struct k_work *work) {
     k_mutex_unlock(&data->lock);
 }
 
-static bool is_motion(const struct input_event *event) {
-    if (event->type != INPUT_EV_REL || event->value == 0) {
-        return false;
-    }
-
-    switch (event->code) {
-    case INPUT_REL_X:
-    case INPUT_REL_Y:
-    case INPUT_REL_WHEEL:
-    case INPUT_REL_HWHEEL:
-        return true;
-    default:
-        return false;
-    }
-}
-
 static int zen_auto_mouse_handle_event(const struct device *dev, struct input_event *event,
                                        uint32_t param1, uint32_t param2,
                                        struct zmk_input_processor_state *state) {
@@ -140,14 +127,25 @@ static int zen_auto_mouse_handle_event(const struct device *dev, struct input_ev
     struct zen_auto_mouse_data *data = dev->data;
     const struct zen_pointer_settings_payload *settings = zen_pointer_settings_payload();
 
-    if (!is_motion(event)) {
+    const bool button = event->type == INPUT_EV_KEY && event->code >= INPUT_BTN_0 &&
+                        event->code <= INPUT_BTN_4;
+    const bool cursor = event->type == INPUT_EV_REL && event->value != 0 &&
+                        (event->code == INPUT_REL_X || event->code == INPUT_REL_Y);
+    const bool wheel = event->type == INPUT_EV_REL && event->value != 0 &&
+                       (event->code == INPUT_REL_WHEEL || event->code == INPUT_REL_HWHEEL);
+    if (!button && !cursor && !wheel) {
         return ZMK_INPUT_PROC_CONTINUE;
     }
 
-    if (k_mutex_lock(&data->lock, K_NO_WAIT) < 0) {
-        /* The work item has the lock and is about to settle the layer anyway;
-         * dropping this one report's contribution to the deadline is better
-         * than blocking the input thread. */
+    /* The input thread must not lose a button release to a busy worker. */
+    if (k_mutex_lock(&data->lock, button ? K_FOREVER : K_NO_WAIT) < 0) {
+        return ZMK_INPUT_PROC_CONTINUE;
+    }
+    if (button) {
+        WRITE_BIT(data->buttons, event->code - INPUT_BTN_0, event->value != 0);
+    }
+    if (!cursor && !data->active) {
+        k_mutex_unlock(&data->lock);
         return ZMK_INPUT_PROC_CONTINUE;
     }
 
@@ -178,16 +176,14 @@ static int zen_auto_mouse_handle_event(const struct device *dev, struct input_ev
         return ZMK_INPUT_PROC_CONTINUE;
     }
 
-    data->off_at = now + settings->auto_mouse_timeout_ms;
-    const bool poke = !data->active;
-
-    k_mutex_unlock(&data->lock);
-
-    /* Only when the layer is off. While it is on, the work item re-arms itself
-     * against off_at, so there is one timer rather than one per report. */
-    if (poke) {
+    data->off_at = now + AML_IDLE_MS;
+    if (!data->active) {
         k_work_reschedule(&data->work, K_NO_WAIT);
+    } else if (button && !data->buttons) {
+        /* The old deadline may already have passed while held. */
+        k_work_reschedule(&data->work, K_MSEC(AML_IDLE_MS));
     }
+    k_mutex_unlock(&data->lock);
 
     return ZMK_INPUT_PROC_CONTINUE;
 }
@@ -245,6 +241,22 @@ int __wrap_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
 #define ZEN_AUTO_MOUSE_FOR_EACH(fn)                                                                \
     DT_INST_FOREACH_STATUS_OKAY(fn)
 
+static void dismiss_locked(struct zen_auto_mouse_data *data) {
+    /* Invalidate even motion that hasn't reached the worker yet. */
+    data->off_at = 0;
+    if (data->active) {
+        k_work_reschedule(&data->work, K_NO_WAIT);
+    }
+}
+
+void zen_auto_mouse_disable(void) {
+    struct zen_auto_mouse_data *data = &zen_auto_mouse_data_0;
+    if (data->dev && k_mutex_lock(&data->lock, K_FOREVER) == 0) {
+        dismiss_locked(data);
+        k_mutex_unlock(&data->lock);
+    }
+}
+
 static void note_keystroke(const struct zmk_keycode_state_changed *key) {
     struct zen_auto_mouse_data *data = &zen_auto_mouse_data_0;
     const bool dismiss = key->usage_page == HID_USAGE_KEY &&
@@ -255,11 +267,7 @@ static void note_keystroke(const struct zmk_keycode_state_changed *key) {
     }
     data->last_key_time = key->timestamp;
     if (dismiss) {
-        /* Invalidate even motion that hasn't reached the worker yet. */
-        data->off_at = 0;
-        if (data->active) {
-            k_work_reschedule(&data->work, K_NO_WAIT);
-        }
+        dismiss_locked(data);
     }
     k_mutex_unlock(&data->lock);
 }

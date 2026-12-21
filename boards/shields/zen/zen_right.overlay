@@ -3,6 +3,11 @@
 #include <dt-bindings/zmk/input_transform.h>
 
 / {
+    /* Merge with ZMK's &mkp listener (declared later in behaviors.dtsi). */
+    mkp_input_listener {
+        input-processors = <&zen_auto_mouse>;
+    };
+
     input_processors {
         zen_scroll_x_scaler: zen_scroll_x_scaler {
             compatible = "zmk,input-processor-scaler";
@@ -33,7 +38,8 @@
             <&zip_xy_to_scroll_mapper>,
             <&zen_scroll_y_scaler 0 1>,
             <&zen_pointer_live_scale>,
-            <&scroll_scaler 1 14>;
+            <&scroll_scaler 1 14>,
+            <&zen_auto_mouse>;
     };
 
     vertical_scroller {
@@ -44,7 +50,8 @@
             <&zip_xy_to_scroll_mapper>,
             <&zen_scroll_x_scaler 0 1>,
             <&zen_pointer_live_scale>,
-            <&scroll_scaler 1 14>;
+            <&scroll_scaler 1 14>,
+            <&zen_auto_mouse>;
     };
 
 };
