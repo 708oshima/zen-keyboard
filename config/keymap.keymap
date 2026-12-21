@@ -26,6 +26,13 @@
                 , <&macro_tap &kp TAB>
                 , <&macro_release &kp LCTL>;
         };
+        colon_close: colon_close {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+            tap-ms = <15>;
+            wait-ms = <15>;
+            bindings = <&macro_tap &kp LC(W)>;
+        };
     };
 
     combos {
@@ -46,9 +53,9 @@
 
         layer_1 {
             bindings = <
-&trans &trans &trans &trans &trans &trans &mkp MB4 &trans &trans &trans &trans &trans
-&trans &trans &trans &trans &trans &trans &kp LG(E) &mkp MB1 &mkp MB3 &mkp MB2 &mo 1 &trans
-&trans &trans &trans &trans &trans &trans &trans &trans &kp LC(W) &trans &lt 5 CMMA &lt 6 DOT &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &mkp MB1 &mkp MB3 &mkp MB2 &mo 1 &colon_close
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &lt 5 CMMA &lt 6 DOT &mkp MB4 &kp LG(E)
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &zen_macro_0 &trans &zen_macro_1
                 >;
         };
