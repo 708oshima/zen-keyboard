@@ -8,8 +8,8 @@
 //
 // Behaviour matches what the devicetree used to hardcode
 // (zip_temp_layer 1 500): pointer motion turns the layer on, it goes off once
-// the ball has been still for the timeout, and pressing keys does not by
-// itself turn it off. The guard window is the one genuinely new knob, and it
+// the ball has been still for the timeout, and only LANG1/LANG2 presses
+// explicitly dismiss it. The guard window is the one genuinely new knob, and it
 // defaults to 0, which is the old behaviour.
 
 #define DT_DRV_COMPAT zen_input_processor_auto_mouse
@@ -70,6 +70,8 @@ struct zen_auto_mouse_data {
     struct k_work_delayable work;
 };
 
+int __real_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer);
+
 /* Turning a layer on raises ZMK events, so it does not belong in the input
  * callback. Everything that touches the keymap happens here instead -- the
  * same split ZMK's own temp-layer processor makes. */
@@ -87,13 +89,22 @@ static void auto_mouse_work_cb(struct k_work *work) {
 
     if (remaining > 0) {
         if (!data->active) {
+            if (zmk_keymap_layer_active(cfg->layer)) {
+                data->off_at = 0;
+                k_mutex_unlock(&data->lock);
+                return;
+            }
             data->active = true;
-            zmk_keymap_layer_activate(cfg->layer);
+            __real_zmk_keymap_layer_activate(cfg->layer);
             LOG_DBG("auto-mouse: layer %d on", cfg->layer);
         }
         /* Come back when the current deadline runs out; motion since the last
          * wake-up will have pushed it further out. */
-        k_work_reschedule(&data->work, K_MSEC(remaining));
+        /* Synchronous layer listeners may have dismissed AML or taken
+         * ownership during activation. Do not delay a queued dismissal. */
+        if (data->active && data->off_at != 0) {
+            k_work_reschedule(&data->work, K_MSEC(remaining));
+        }
     } else if (data->active) {
         data->active = false;
         zmk_keymap_layer_deactivate(cfg->layer);
@@ -137,6 +148,12 @@ static int zen_auto_mouse_handle_event(const struct device *dev, struct input_ev
         /* The work item has the lock and is about to settle the layer anyway;
          * dropping this one report's contribution to the deadline is better
          * than blocking the input thread. */
+        return ZMK_INPUT_PROC_CONTINUE;
+    }
+
+    /* A motion racing a queued dismissal must not overwrite it. */
+    if (data->active && data->off_at == 0) {
+        k_mutex_unlock(&data->lock);
         return ZMK_INPUT_PROC_CONTINUE;
     }
 
@@ -197,6 +214,24 @@ static const struct zmk_input_processor_driver_api zen_auto_mouse_driver_api = {
 
 DT_INST_FOREACH_STATUS_OKAY(ZEN_AUTO_MOUSE_INST)
 
+/* &mo (also the hold side of &lt) calls activate even if the layer is
+ * already on. Serialize that handoff with the timer. The recursive Zephyr
+ * mutex also admits synchronous layer notifications on this thread. */
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1);
+int __wrap_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
+    struct zen_auto_mouse_data *data = &zen_auto_mouse_data_0;
+    if (layer != zen_auto_mouse_config_0.layer || !data->dev) {
+        return __real_zmk_keymap_layer_activate(layer);
+    }
+
+    k_mutex_lock(&data->lock, K_FOREVER);
+    data->active = false;
+    data->off_at = 0;
+    int ret = __real_zmk_keymap_layer_activate(layer);
+    k_mutex_unlock(&data->lock);
+    return ret;
+}
+
 /* --- Keeping track of what the rest of the keyboard is doing ----------------
  *
  * Two things we have to hear about:
@@ -210,14 +245,24 @@ DT_INST_FOREACH_STATUS_OKAY(ZEN_AUTO_MOUSE_INST)
 #define ZEN_AUTO_MOUSE_FOR_EACH(fn)                                                                \
     DT_INST_FOREACH_STATUS_OKAY(fn)
 
-#define NOTE_KEYSTROKE(n)                                                                          \
-    {                                                                                              \
-        struct zen_auto_mouse_data *data = &zen_auto_mouse_data_##n;                               \
-        if (k_mutex_lock(&data->lock, K_MSEC(10)) == 0) {                                          \
-            data->last_key_time = ev->timestamp;                                                   \
-            k_mutex_unlock(&data->lock);                                                           \
-        }                                                                                          \
+static void note_keystroke(const struct zmk_keycode_state_changed *key) {
+    struct zen_auto_mouse_data *data = &zen_auto_mouse_data_0;
+    const bool dismiss = key->usage_page == HID_USAGE_KEY &&
+                         (key->keycode == HID_USAGE_KEY_KEYBOARD_LANG1 ||
+                          key->keycode == HID_USAGE_KEY_KEYBOARD_LANG2);
+    if (k_mutex_lock(&data->lock, dismiss ? K_FOREVER : K_MSEC(10)) != 0) {
+        return;
     }
+    data->last_key_time = key->timestamp;
+    if (dismiss) {
+        /* Invalidate even motion that hasn't reached the worker yet. */
+        data->off_at = 0;
+        if (data->active) {
+            k_work_reschedule(&data->work, K_NO_WAIT);
+        }
+    }
+    k_mutex_unlock(&data->lock);
+}
 
 #define NOTE_LAYER_CHANGE(n)                                                                       \
     {                                                                                              \
@@ -236,8 +281,7 @@ static int zen_auto_mouse_event_listener(const zmk_event_t *eh) {
     const struct zmk_keycode_state_changed *key = as_zmk_keycode_state_changed(eh);
     if (key != NULL) {
         if (key->state) {
-            const struct zmk_keycode_state_changed *ev = key;
-            ZEN_AUTO_MOUSE_FOR_EACH(NOTE_KEYSTROKE)
+            note_keystroke(key);
         }
         return ZMK_EV_EVENT_BUBBLE;
     }
