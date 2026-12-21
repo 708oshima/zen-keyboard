@@ -4,6 +4,9 @@
 // Configurator payload or saved amBack. Only cursor motion can activate AML.
 // Wheel output and mouse button transitions extend an existing session.
 #define AML_IDLE_MS 30000
+/* Post-rotation, post-live-scale relative counts, not host pixels. */
+#define AML_START_COUNTS 12
+#define AML_START_WINDOW_MS 100
 
 #define DT_DRV_COMPAT zen_input_processor_auto_mouse
 
@@ -49,7 +52,16 @@ struct zen_auto_mouse_config {
     uint8_t layer;
 };
 
+struct aml_start {
+    int64_t until;
+    int32_t x, y;
+    int32_t pending_x;
+    int64_t pending_at;
+    uint8_t source;
+};
+
 struct zen_auto_mouse_data {
+    struct aml_start start;
     const struct device *dev;
     struct k_mutex lock;
     /* Whether *we* turned the layer on. Something else activating the same
@@ -97,6 +109,7 @@ static void auto_mouse_work_cb(struct k_work *work) {
                 k_mutex_unlock(&data->lock);
                 return;
             }
+            data->start = (struct aml_start){0};
             data->active = true;
             __real_zmk_keymap_layer_activate(cfg->layer);
             LOG_DBG("auto-mouse: layer %d on", cfg->layer);
@@ -117,19 +130,60 @@ static void auto_mouse_work_cb(struct k_work *work) {
     k_mutex_unlock(&data->lock);
 }
 
+/* PMW3610 reports X then Y, setting sync on the last reported axis.
+ * Evaluate the signed net displacement only at the end of a report, even
+ * when live scaling rounded its last axis to zero. No input is buffered
+ * for HID. The fixed window never slides on subsequent tiny movements. */
+static bool start_reached(struct aml_start *s, const struct input_event *event,
+                          uint8_t source, int64_t now) {
+    if (s->source != source) {
+        *s = (struct aml_start){.source = source};
+    }
+    if (event->code == INPUT_REL_X && !event->sync) {
+        s->pending_x = event->value;
+        s->pending_at = now;
+        return false;
+    }
+    int32_t dx = event->code == INPUT_REL_X ? event->value : 0;
+    int32_t dy = event->code == INPUT_REL_Y ? event->value : 0;
+    if (event->code == INPUT_REL_Y && now - s->pending_at < AML_START_WINDOW_MS) {
+        dx = s->pending_x;
+    }
+    s->pending_x = 0;
+    if (!dx && !dy) {
+        return false;
+    }
+    if (now >= s->until) {
+        s->x = s->y = 0;
+        s->until = now + AML_START_WINDOW_MS;
+    }
+    int64_t x = (int64_t)s->x + dx;
+    int64_t y = (int64_t)s->y + dy;
+    /* Bound the operands before squaring, even for extreme input values. */
+    if (x >= AML_START_COUNTS || x <= -AML_START_COUNTS ||
+        y >= AML_START_COUNTS || y <= -AML_START_COUNTS ||
+        x * x + y * y >= (int64_t)AML_START_COUNTS * AML_START_COUNTS) {
+        *s = (struct aml_start){0};
+        return true;
+    }
+    s->x = x;
+    s->y = y;
+    return false;
+}
+
 static int zen_auto_mouse_handle_event(const struct device *dev, struct input_event *event,
                                        uint32_t param1, uint32_t param2,
                                        struct zmk_input_processor_state *state) {
     ARG_UNUSED(param1);
     ARG_UNUSED(param2);
-    ARG_UNUSED(state);
 
+    const struct zen_auto_mouse_config *cfg = dev->config;
     struct zen_auto_mouse_data *data = dev->data;
     const struct zen_pointer_settings_payload *settings = zen_pointer_settings_payload();
 
     const bool button = event->type == INPUT_EV_KEY && event->code >= INPUT_BTN_0 &&
                         event->code <= INPUT_BTN_4;
-    const bool cursor = event->type == INPUT_EV_REL && event->value != 0 &&
+    const bool cursor = event->type == INPUT_EV_REL &&
                         (event->code == INPUT_REL_X || event->code == INPUT_REL_Y);
     const bool wheel = event->type == INPUT_EV_REL && event->value != 0 &&
                        (event->code == INPUT_REL_WHEEL || event->code == INPUT_REL_HWHEEL);
@@ -144,7 +198,7 @@ static int zen_auto_mouse_handle_event(const struct device *dev, struct input_ev
     if (button) {
         WRITE_BIT(data->buttons, event->code - INPUT_BTN_0, event->value != 0);
     }
-    if (!cursor && !data->active) {
+    if ((!cursor && !data->active) || (cursor && data->active && !event->value)) {
         k_mutex_unlock(&data->lock);
         return ZMK_INPUT_PROC_CONTINUE;
     }
@@ -156,6 +210,7 @@ static int zen_auto_mouse_handle_event(const struct device *dev, struct input_ev
     }
 
     if (!settings->auto_mouse_enabled) {
+        data->start = (struct aml_start){0};
         /* Switched off mid-use: let the work item take the layer back down. */
         if (data->active) {
             data->off_at = 0;
@@ -171,7 +226,13 @@ static int zen_auto_mouse_handle_event(const struct device *dev, struct input_ev
 
     /* Mid-word: do not switch layers, but do not cut short a layer that is
      * already up either -- the hand is clearly on the ball by then. */
-    if (typing && !data->active) {
+    if (!data->active && (typing || zmk_keymap_layer_active(cfg->layer))) {
+        data->start = (struct aml_start){0};
+        k_mutex_unlock(&data->lock);
+        return ZMK_INPUT_PROC_CONTINUE;
+    }
+    if (!data->active && !start_reached(&data->start, event,
+                                        state ? state->input_device_index : 0, now)) {
         k_mutex_unlock(&data->lock);
         return ZMK_INPUT_PROC_CONTINUE;
     }
@@ -223,6 +284,7 @@ int __wrap_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
     k_mutex_lock(&data->lock, K_FOREVER);
     data->active = false;
     data->off_at = 0;
+    data->start = (struct aml_start){0};
     int ret = __real_zmk_keymap_layer_activate(layer);
     k_mutex_unlock(&data->lock);
     return ret;
@@ -242,6 +304,7 @@ int __wrap_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
     DT_INST_FOREACH_STATUS_OKAY(fn)
 
 static void dismiss_locked(struct zen_auto_mouse_data *data) {
+    data->start = (struct aml_start){0};
     /* Invalidate even motion that hasn't reached the worker yet. */
     data->off_at = 0;
     if (data->active) {
@@ -266,6 +329,9 @@ static void note_keystroke(const struct zmk_keycode_state_changed *key) {
         return;
     }
     data->last_key_time = key->timestamp;
+    if (!data->active && zen_pointer_settings_payload()->auto_mouse_idle_ms > 0) {
+        data->start = (struct aml_start){0};
+    }
     if (dismiss) {
         dismiss_locked(data);
     }
