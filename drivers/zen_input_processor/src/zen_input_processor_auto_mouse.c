@@ -300,26 +300,56 @@ int __wrap_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
  * zmk_behavior_invoke_binding. Queued macros, combos, pointing behaviors
  * and nested behaviors have their own bindings, even if the event carries
  * the very same position and keycode. Never infer origin from HID alone. */
-static bool direct_alpha(const struct zmk_behavior_binding *binding,
-                         struct zmk_behavior_binding_event event) {
-    if (event.layer != 0 || event.position >= ZMK_KEYMAP_LEN ||
-        !binding->behavior_dev ||
-        strcmp(binding->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(kp))) != 0 ||
-        binding != zmk_keymap_get_layer_binding_at_idx(0, event.position)) {
-        return false;
-    }
-    const uint32_t code = binding->param1;
-    const uint16_t id = ZMK_HID_USAGE_ID(code);
-    if (ZMK_HID_USAGE_PAGE(code) != HID_USAGE_KEY ||
-        id < HID_USAGE_KEY_KEYBOARD_A || id > HID_USAGE_KEY_KEYBOARD_Z) {
-        return false;
-    }
-    const uint8_t mods = SELECT_MODS(code) | zmk_hid_get_explicit_mods() |
-                         zmk_hid_get_keyboard_report()->body.modifiers;
-    return !(mods & ~(MOD_LSFT | MOD_RSFT));
+static bool direct_keypress(const struct zmk_behavior_binding *binding,
+                            struct zmk_behavior_binding_event event) {
+    /* The dispatcher already resolved transparency and layer order. event.layer
+     * is the layer ID, not an index into the current layer order. */
+    return binding && event.layer >= 0 && event.layer < ZMK_KEYMAP_LAYERS_LEN &&
+           event.position < ZMK_KEYMAP_LEN && binding->behavior_dev &&
+           binding == zmk_keymap_get_layer_binding_at_idx(event.layer, event.position) &&
+           strcmp(binding->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(kp))) == 0;
 }
 
-static void exit_for_alpha(struct zmk_behavior_binding_event event) {
+enum aml_exit_category {
+    AML_EXIT_ALPHA = BIT(0),
+    AML_EXIT_KEYPAD = BIT(1),
+    AML_EXIT_NUMBER_ROW = BIT(2),
+    AML_EXIT_SYMBOL = BIT(3),
+};
+
+#define AML_EXIT_ENABLED (AML_EXIT_ALPHA | AML_EXIT_KEYPAD)
+
+static unsigned exit_category(uint32_t code) {
+    if (ZMK_HID_USAGE_PAGE(code) != HID_USAGE_KEY) {
+        return 0;
+    }
+    const uint16_t id = ZMK_HID_USAGE_ID(code);
+    const uint8_t mods = SELECT_MODS(code) | zmk_hid_get_explicit_mods() |
+                         zmk_hid_get_keyboard_report()->body.modifiers;
+    if (id >= HID_USAGE_KEY_KEYBOARD_A && id <= HID_USAGE_KEY_KEYBOARD_Z) {
+        return (mods & ~(MOD_LSFT | MOD_RSFT)) ? 0 : AML_EXIT_ALPHA;
+    }
+    if (mods) {
+        return 0;
+    }
+    /* HID orders both groups 1..9,0. No Num Lock or host layout inference. */
+    if (id >= HID_USAGE_KEY_KEYPAD_1_AND_END && id <= HID_USAGE_KEY_KEYPAD_0_AND_INSERT) {
+        return AML_EXIT_KEYPAD;
+    }
+    if (id >= HID_USAGE_KEY_KEYBOARD_1_AND_EXCLAMATION &&
+        id <= HID_USAGE_KEY_KEYBOARD_0_AND_RIGHT_PARENTHESIS) {
+        return AML_EXIT_NUMBER_ROW;
+    }
+    /* Opt-in list of individual unmodified usages, disabled by default. */
+    switch (id) {
+    case HID_USAGE_KEY_KEYBOARD_COMMA_AND_LESS_THAN:
+        return AML_EXIT_SYMBOL;
+    default:
+        return 0;
+    }
+}
+
+static void exit_owned_aml(int64_t timestamp) {
     struct zen_auto_mouse_data *data = &zen_auto_mouse_data_0;
     const uint8_t layer = zen_auto_mouse_config_0.layer;
     if (!data->dev || k_mutex_lock(&data->lock, K_FOREVER) != 0) {
@@ -327,29 +357,13 @@ static void exit_for_alpha(struct zmk_behavior_binding_event event) {
     }
 
     if (data->active && zmk_keymap_layer_active(layer)) {
-        const struct zmk_behavior_binding *upper =
-            zmk_keymap_get_layer_binding_at_idx(layer, event.position);
-        /* Respect stored layer order as well as stored per-position edits. */
-        for (int i = ZMK_KEYMAP_LAYERS_LEN - 1; upper && upper->behavior_dev && i >= 0; i--) {
-            const zmk_keymap_layer_id_t id = zmk_keymap_layer_index_to_id(i);
-            if (id == 0) {
-                break;
-            }
-            if (id == layer) {
-                if (strcmp(upper->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(trans))) == 0) {
-                    /* A single scan work item can dispatch A and J back to
-                     * back. Drop ownership before synchronous layer events,
-                     * and turn off L1 before publishing A. The old timer
-                     * will see off_at == 0, or a fresh motion deadline. */
-                    data->active = false;
-                    data->off_at = 0;
-                    data->start = (struct aml_start){0};
-                    data->last_key_time = event.timestamp;
-                    zmk_keymap_layer_deactivate(layer);
-                }
-                break;
-            }
-        }
+        /* Drop ownership before synchronous layer events and before the
+         * next position in the same scan can resolve against L1. */
+        data->active = false;
+        data->off_at = 0;
+        data->start = (struct aml_start){0};
+        data->last_key_time = timestamp;
+        zmk_keymap_layer_deactivate(layer);
     }
     k_mutex_unlock(&data->lock);
 }
@@ -359,11 +373,13 @@ int __real_zmk_behavior_invoke_binding(const struct zmk_behavior_binding *bindin
 
 int __wrap_zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
                                        struct zmk_behavior_binding_event event, bool pressed) {
-    if (pressed && direct_alpha(binding, event)) {
+    if (pressed && direct_keypress(binding, event)) {
         /* Freeze the resolved key across reentrant layer notifications.
          * ZMK retains the original layer snapshot for the eventual release. */
         const struct zmk_behavior_binding key = *binding;
-        exit_for_alpha(event);
+        if (exit_category(key.param1) & AML_EXIT_ENABLED) {
+            exit_owned_aml(event.timestamp);
+        }
         return __real_zmk_behavior_invoke_binding(&key, event, true);
     }
     return __real_zmk_behavior_invoke_binding(binding, event, pressed);
