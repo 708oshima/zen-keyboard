@@ -48,6 +48,12 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if ZEN_HAS_KEYMAP
 
+#include <string.h>
+#include <zmk/behavior.h>
+#include <zmk/hid.h>
+#include <zmk/matrix.h>
+#include <dt-bindings/zmk/modifiers.h>
+
 struct zen_auto_mouse_config {
     uint8_t layer;
 };
@@ -288,6 +294,79 @@ int __wrap_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
     int ret = __real_zmk_keymap_layer_activate(layer);
     k_mutex_unlock(&data->lock);
     return ret;
+}
+
+/* In v0.3-zen (30849c7), keymap.c passes the live slot itself to
+ * zmk_behavior_invoke_binding. Queued macros, combos, pointing behaviors
+ * and nested behaviors have their own bindings, even if the event carries
+ * the very same position and keycode. Never infer origin from HID alone. */
+static bool direct_alpha(const struct zmk_behavior_binding *binding,
+                         struct zmk_behavior_binding_event event) {
+    if (event.layer != 0 || event.position >= ZMK_KEYMAP_LEN ||
+        !binding->behavior_dev ||
+        strcmp(binding->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(kp))) != 0 ||
+        binding != zmk_keymap_get_layer_binding_at_idx(0, event.position)) {
+        return false;
+    }
+    const uint32_t code = binding->param1;
+    const uint16_t id = ZMK_HID_USAGE_ID(code);
+    if (ZMK_HID_USAGE_PAGE(code) != HID_USAGE_KEY ||
+        id < HID_USAGE_KEY_KEYBOARD_A || id > HID_USAGE_KEY_KEYBOARD_Z) {
+        return false;
+    }
+    const uint8_t mods = SELECT_MODS(code) | zmk_hid_get_explicit_mods() |
+                         zmk_hid_get_keyboard_report()->body.modifiers;
+    return !(mods & ~(MOD_LSFT | MOD_RSFT));
+}
+
+static void exit_for_alpha(struct zmk_behavior_binding_event event) {
+    struct zen_auto_mouse_data *data = &zen_auto_mouse_data_0;
+    const uint8_t layer = zen_auto_mouse_config_0.layer;
+    if (!data->dev || k_mutex_lock(&data->lock, K_FOREVER) != 0) {
+        return;
+    }
+
+    if (data->active && zmk_keymap_layer_active(layer)) {
+        const struct zmk_behavior_binding *upper =
+            zmk_keymap_get_layer_binding_at_idx(layer, event.position);
+        /* Respect stored layer order as well as stored per-position edits. */
+        for (int i = ZMK_KEYMAP_LAYERS_LEN - 1; upper && upper->behavior_dev && i >= 0; i--) {
+            const zmk_keymap_layer_id_t id = zmk_keymap_layer_index_to_id(i);
+            if (id == 0) {
+                break;
+            }
+            if (id == layer) {
+                if (strcmp(upper->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(trans))) == 0) {
+                    /* A single scan work item can dispatch A and J back to
+                     * back. Drop ownership before synchronous layer events,
+                     * and turn off L1 before publishing A. The old timer
+                     * will see off_at == 0, or a fresh motion deadline. */
+                    data->active = false;
+                    data->off_at = 0;
+                    data->start = (struct aml_start){0};
+                    data->last_key_time = event.timestamp;
+                    zmk_keymap_layer_deactivate(layer);
+                }
+                break;
+            }
+        }
+    }
+    k_mutex_unlock(&data->lock);
+}
+
+int __real_zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
+                                       struct zmk_behavior_binding_event event, bool pressed);
+
+int __wrap_zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
+                                       struct zmk_behavior_binding_event event, bool pressed) {
+    if (pressed && direct_alpha(binding, event)) {
+        /* Freeze the resolved key across reentrant layer notifications.
+         * ZMK retains the original layer snapshot for the eventual release. */
+        const struct zmk_behavior_binding key = *binding;
+        exit_for_alpha(event);
+        return __real_zmk_behavior_invoke_binding(&key, event, true);
+    }
+    return __real_zmk_behavior_invoke_binding(binding, event, pressed);
 }
 
 /* --- Keeping track of what the rest of the keyboard is doing ----------------

@@ -12,7 +12,8 @@ if(CONFIG_SHIELD_ZEN_LEFT OR CONFIG_SHIELD_ZEN_RIGHT)
   # ZMK emits no layer event when &mo takes over an already active AML layer.
   if(CONFIG_DT_HAS_ZEN_INPUT_PROCESSOR_AUTO_MOUSE_ENABLED AND
      (NOT CONFIG_ZMK_SPLIT OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL))
-    zephyr_link_libraries(-Wl,--wrap=zmk_keymap_layer_activate)
+    zephyr_link_libraries(-Wl,--wrap=zmk_keymap_layer_activate
+                          -Wl,--wrap=zmk_behavior_invoke_binding)
   endif()
   # Both halves: Zephyr's default fatal handler spins forever with interrupts
   # locked and there's no watchdog, so a faulting half stays dead until someone
