@@ -46,7 +46,7 @@
 
         layer_1 {
             bindings = <
-&trans &trans &trans &trans &trans &trans &mkp MB4 &zen_macro_0 0 0 &zen_macro_1 &lt 5 O &trans &trans
+&trans &trans &trans &trans &trans &trans &mkp MB4 &zen_macro_0 &zen_macro_1 &lt 5 O &trans &trans
 &trans &trans &trans &trans &trans &trans &kp LG(E) &mkp MB1 &mkp MB3 &mkp MB2 &mo 1 &trans
 &trans &trans &trans &trans &trans &trans &trans &trans &kp LC(W) &trans &trans &trans &trans &trans
 &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
