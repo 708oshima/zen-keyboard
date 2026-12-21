@@ -5,7 +5,7 @@
 // Wheel output and mouse button transitions extend an existing session.
 #define AML_IDLE_MS 30000
 /* Post-rotation, post-live-scale relative counts, not host pixels. */
-#define AML_START_COUNTS 12
+#define AML_START_COUNTS 16
 #define AML_START_WINDOW_MS 100
 
 #define DT_DRV_COMPAT zen_input_processor_auto_mouse
