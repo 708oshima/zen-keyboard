@@ -48,11 +48,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if ZEN_HAS_KEYMAP
 
-#include <string.h>
-#include <zmk/behavior.h>
-#include <zmk/hid.h>
-#include <zmk/matrix.h>
-#include <dt-bindings/zmk/modifiers.h>
+#include "zen_aml_internal.h"
 
 struct zen_auto_mouse_config {
     uint8_t layer;
@@ -256,18 +252,13 @@ static int track_auto_mouse(const struct device *dev, struct input_event *event,
 }
 
 /* Apply gain only after the unmodified input has passed AML detection. */
-#define PAIR_GAIN_PERCENT 300
-static atomic_t pair_fast;
-
 static int zen_auto_mouse_handle_event(const struct device *dev, struct input_event *event,
                                        uint32_t param1, uint32_t param2,
                                        struct zmk_input_processor_state *state) {
-    const bool fast = atomic_get(&pair_fast);
+    const bool fast = zen_pair_fast();
     int ret = track_auto_mouse(dev, event, param1, param2, state);
-    if (fast && event->type == INPUT_EV_REL &&
-        (event->code == INPUT_REL_X || event->code == INPUT_REL_Y)) {
-        int64_t scaled = (int64_t)event->value * PAIR_GAIN_PERCENT / 100;
-        event->value = CLAMP(scaled, INT16_MIN, INT16_MAX);
+    if (fast) {
+        zen_pair_apply_gain(event);
     }
     return ret;
 }
@@ -313,60 +304,7 @@ int __wrap_zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
     return ret;
 }
 
-/* In v0.3-zen (30849c7), keymap.c passes the live slot itself to
- * zmk_behavior_invoke_binding. Queued macros, combos, pointing behaviors
- * and nested behaviors have their own bindings, even if the event carries
- * the very same position and keycode. Never infer origin from HID alone. */
-static bool direct_keypress(const struct zmk_behavior_binding *binding,
-                            struct zmk_behavior_binding_event event) {
-    /* The dispatcher already resolved transparency and layer order. event.layer
-     * is the layer ID, not an index into the current layer order. */
-    return binding && event.layer >= 0 && event.layer < ZMK_KEYMAP_LAYERS_LEN &&
-           event.position < ZMK_KEYMAP_LEN && binding->behavior_dev &&
-           binding == zmk_keymap_get_layer_binding_at_idx(event.layer, event.position) &&
-           strcmp(binding->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(kp))) == 0;
-}
-
-enum aml_exit_category {
-    AML_EXIT_ALPHA = BIT(0),
-    AML_EXIT_KEYPAD = BIT(1),
-    AML_EXIT_NUMBER_ROW = BIT(2),
-    AML_EXIT_SYMBOL = BIT(3),
-};
-
-#define AML_EXIT_ENABLED (AML_EXIT_ALPHA | AML_EXIT_KEYPAD | AML_EXIT_NUMBER_ROW)
-
-static unsigned exit_category(uint32_t code) {
-    if (ZMK_HID_USAGE_PAGE(code) != HID_USAGE_KEY) {
-        return 0;
-    }
-    const uint16_t id = ZMK_HID_USAGE_ID(code);
-    const uint8_t mods = SELECT_MODS(code) | zmk_hid_get_explicit_mods() |
-                         zmk_hid_get_keyboard_report()->body.modifiers;
-    if (id >= HID_USAGE_KEY_KEYBOARD_A && id <= HID_USAGE_KEY_KEYBOARD_Z) {
-        return (mods & ~(MOD_LSFT | MOD_RSFT)) ? 0 : AML_EXIT_ALPHA;
-    }
-    if (mods) {
-        return 0;
-    }
-    /* HID orders both groups 1..9,0. No Num Lock or host layout inference. */
-    if (id >= HID_USAGE_KEY_KEYPAD_1_AND_END && id <= HID_USAGE_KEY_KEYPAD_0_AND_INSERT) {
-        return AML_EXIT_KEYPAD;
-    }
-    if (id >= HID_USAGE_KEY_KEYBOARD_1_AND_EXCLAMATION &&
-        id <= HID_USAGE_KEY_KEYBOARD_0_AND_RIGHT_PARENTHESIS) {
-        return AML_EXIT_NUMBER_ROW;
-    }
-    /* Opt-in list of individual unmodified usages, disabled by default. */
-    switch (id) {
-    case HID_USAGE_KEY_KEYBOARD_COMMA_AND_LESS_THAN:
-        return AML_EXIT_SYMBOL;
-    default:
-        return 0;
-    }
-}
-
-static void exit_owned_aml(int64_t timestamp) {
+void zen_aml_exit_owned(int64_t timestamp) {
     struct zen_auto_mouse_data *data = &zen_auto_mouse_data_0;
     const uint8_t layer = zen_auto_mouse_config_0.layer;
     if (!data->dev || k_mutex_lock(&data->lock, K_FOREVER) != 0) {
@@ -383,165 +321,6 @@ static void exit_owned_aml(int64_t timestamp) {
         zmk_keymap_layer_deactivate(layer);
     }
     k_mutex_unlock(&data->lock);
-}
-
-int __real_zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
-                                       struct zmk_behavior_binding_event event, bool pressed);
-
-/* These two physical slots retain their Configurator-visible layer taps.
- * Bypass generic hold-tap only for the exact live bindings on L0/L1.
- * A chord means actual overlap, never just two taps inside a time window. */
-#define PAIR_FIRST_POS 34
-#define PAIR_HOLD_MS DT_PROP(DT_NODELABEL(lt), tapping_term_ms)
-
-static struct {
-    uint8_t down;        /* comma = 1, period = 2 */
-    uint8_t owned_layer;
-    bool pending;
-    uint32_t tap;
-    struct zmk_behavior_binding_event origin;
-    int64_t deadline;
-} pair;
-static K_MUTEX_DEFINE(pair_lock);
-static void pair_timeout(struct k_work *work);
-static K_WORK_DELAYABLE_DEFINE(pair_work, pair_timeout);
-
-/* Called under pair_lock. Do not remove a layer already active on entry. */
-static void pair_mode(void) {
-    uint8_t scroll = 0;
-    if (!pair.pending && (pair.down == 1 || pair.down == 2)) {
-        scroll = pair.down == 1 ? 5 : 6;
-    }
-    atomic_set(&pair_fast, 0);
-    if (pair.owned_layer && pair.owned_layer != scroll) {
-        uint8_t old = pair.owned_layer;
-        pair.owned_layer = 0;
-        zmk_keymap_layer_deactivate(old);
-    }
-    if (scroll && !zmk_keymap_layer_active(scroll)) {
-        pair.owned_layer = scroll;
-        zmk_keymap_layer_activate(scroll);
-        if (!zmk_keymap_layer_active(scroll)) {
-            pair.owned_layer = 0;
-        }
-    }
-    atomic_set(&pair_fast, pair.down == 3);
-}
-
-static void pair_timeout(struct k_work *work) {
-    ARG_UNUSED(work);
-    k_mutex_lock(&pair_lock, K_FOREVER);
-    if (pair.pending) {
-        /* Old callbacks can outlive a release and a fresh press. */
-        int64_t left = pair.deadline - k_uptime_get();
-        if (left > 0) {
-            k_work_reschedule(&pair_work, K_MSEC(left));
-        } else {
-            pair.pending = false;
-            pair_mode();
-        }
-    }
-    k_mutex_unlock(&pair_lock);
-}
-
-static void pair_tap(uint32_t code, struct zmk_behavior_binding_event event) {
-    /* One complete encoded &kp, no overlapping modifier macro queues. */
-    const struct zmk_behavior_binding key = {
-        .behavior_dev = DEVICE_DT_NAME(DT_NODELABEL(kp)), .param1 = code,
-    };
-    __real_zmk_behavior_invoke_binding(&key, event, true);
-    __real_zmk_behavior_invoke_binding(&key, event, false);
-}
-
-static bool pair_binding(const struct zmk_behavior_binding *binding,
-                         struct zmk_behavior_binding_event event, bool pressed) {
-    if (event.position < PAIR_FIRST_POS || event.position > PAIR_FIRST_POS + 1 ||
-        event.layer < 0 || event.layer >= ZMK_KEYMAP_LAYERS_LEN || !binding ||
-        binding != zmk_keymap_get_layer_binding_at_idx(event.layer, event.position)) {
-        return false;
-    }
-    const unsigned index = event.position - PAIR_FIRST_POS;
-    const uint8_t bit = BIT(index);
-    const uint32_t punctuation =
-        ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_COMMA_AND_LESS_THAN) + index;
-    if (pressed && (event.layer > 1 || !binding->behavior_dev ||
-                    strcmp(binding->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(lt))) != 0 ||
-                    binding->param1 != 5 + index || binding->param2 != punctuation)) {
-        return false;
-    }
-
-    uint32_t tap = 0;
-    k_mutex_lock(&pair_lock, K_FOREVER);
-    if (pressed) {
-        if (!(pair.down & bit)) {
-            pair.down |= bit;
-            pair.pending = pair.down != 3;
-            if (pair.pending) {
-                const uint32_t tab = ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_TAB);
-                pair.tap = event.layer == 1 ? (index ? LC(tab) : LC(LS(tab))) : punctuation;
-                pair.origin = event;
-                pair.deadline = event.timestamp + PAIR_HOLD_MS;
-                int64_t left = pair.deadline - k_uptime_get();
-                k_work_reschedule(&pair_work, K_MSEC(left > 0 ? left : 0));
-            } else {
-                pair_mode();
-            }
-        }
-    } else if (pair.down & bit) {
-        /* The saved press snapshot can visit a transparent upper layer first.
-         * Consume the release once, even if the live slot has since changed. */
-        if (pair.pending && event.timestamp < pair.deadline) {
-            tap = pair.tap;
-        }
-        pair.pending = false;
-        pair.down &= ~bit;
-        pair_mode();
-    } else {
-        k_mutex_unlock(&pair_lock);
-        return false;
-    }
-    k_mutex_unlock(&pair_lock);
-    if (tap) {
-        pair_tap(tap, event);
-    }
-    return true;
-}
-
-/* When rolling from punctuation into ordinary typing, publish the pending
- * tap first. Pair presses never enter this path. A committed tap must not
- * repeat on release or turn into a delayed hold. */
-static void pair_before_key(int64_t timestamp) {
-    uint32_t tap = 0;
-    struct zmk_behavior_binding_event origin;
-    k_mutex_lock(&pair_lock, K_FOREVER);
-    if (pair.pending && timestamp < pair.deadline) {
-        tap = pair.tap;
-        origin = pair.origin;
-        origin.timestamp = timestamp;
-        pair.pending = false;
-    }
-    k_mutex_unlock(&pair_lock);
-    if (tap) {
-        pair_tap(tap, origin);
-    }
-}
-
-int __wrap_zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
-                                       struct zmk_behavior_binding_event event, bool pressed) {
-    if (pair_binding(binding, event, pressed)) {
-        return 0;
-    }
-    if (pressed && direct_keypress(binding, event)) {
-        /* Freeze the resolved key across reentrant layer notifications.
-         * ZMK retains the original layer snapshot for the eventual release. */
-        const struct zmk_behavior_binding key = *binding;
-        pair_before_key(event.timestamp);
-        if (exit_category(key.param1) & AML_EXIT_ENABLED) {
-            exit_owned_aml(event.timestamp);
-        }
-        return __real_zmk_behavior_invoke_binding(&key, event, true);
-    }
-    return __real_zmk_behavior_invoke_binding(binding, event, pressed);
 }
 
 /* --- Keeping track of what the rest of the keyboard is doing ----------------
