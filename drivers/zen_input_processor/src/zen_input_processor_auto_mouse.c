@@ -256,7 +256,7 @@ static int track_auto_mouse(const struct device *dev, struct input_event *event,
 }
 
 /* Apply gain only after the unmodified input has passed AML detection. */
-#define PAIR_GAIN_PERCENT 200
+#define PAIR_GAIN_PERCENT 300
 static atomic_t pair_fast;
 
 static int zen_auto_mouse_handle_event(const struct device *dev, struct input_event *event,
