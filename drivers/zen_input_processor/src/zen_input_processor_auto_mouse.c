@@ -334,7 +334,7 @@ enum aml_exit_category {
     AML_EXIT_SYMBOL = BIT(3),
 };
 
-#define AML_EXIT_ENABLED (AML_EXIT_ALPHA | AML_EXIT_KEYPAD)
+#define AML_EXIT_ENABLED (AML_EXIT_ALPHA | AML_EXIT_KEYPAD | AML_EXIT_NUMBER_ROW)
 
 static unsigned exit_category(uint32_t code) {
     if (ZMK_HID_USAGE_PAGE(code) != HID_USAGE_KEY) {
