@@ -39,6 +39,17 @@
         <&zen_pointer_live_scale>,
         <&zen_auto_mouse>;
 
+    /* L6 replaces the base chain. Match this sensor's cursor X before mapping. */
+    horizontal_scroller {
+        input-processors =
+            <&zip_xy_transform (INPUT_TRANSFORM_XY_SWAP)>,
+            <&zip_xy_to_scroll_mapper>,
+            <&zen_scroll_y_scaler 0 1>,
+            <&zen_pointer_live_scale>,
+            <&scroll_scaler 1 14>,
+            <&zen_auto_mouse>;
+    };
+
     scroller {
         layers = <4>;
         input-processors =
