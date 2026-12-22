@@ -9,9 +9,10 @@ enum aml_exit_category {
     AML_EXIT_KEYPAD = 1u << 1,
     AML_EXIT_NUMBER_ROW = 1u << 2,
     AML_EXIT_SYMBOL = 1u << 3,
+    AML_EXIT_ARROW = 1u << 4,
 };
 
-#define AML_EXIT_ENABLED (AML_EXIT_ALPHA | AML_EXIT_KEYPAD | AML_EXIT_NUMBER_ROW)
+#define AML_EXIT_ENABLED (AML_EXIT_ALPHA | AML_EXIT_KEYPAD | AML_EXIT_NUMBER_ROW | AML_EXIT_ARROW)
 
 static unsigned exit_category(uint32_t code, uint8_t held_mods) {
     if (ZMK_HID_USAGE_PAGE(code) != HID_USAGE_KEY) {
@@ -21,6 +22,9 @@ static unsigned exit_category(uint32_t code, uint8_t held_mods) {
     const uint8_t mods = SELECT_MODS(code) | held_mods;
     if (id >= HID_USAGE_KEY_KEYBOARD_A && id <= HID_USAGE_KEY_KEYBOARD_Z) {
         return (mods & ~(MOD_LSFT | MOD_RSFT)) ? 0 : AML_EXIT_ALPHA;
+    }
+    if (id >= HID_USAGE_KEY_KEYBOARD_RIGHTARROW && id <= HID_USAGE_KEY_KEYBOARD_UPARROW) {
+        return (mods & ~(MOD_LSFT | MOD_RSFT)) ? 0 : AML_EXIT_ARROW;
     }
     if (mods) {
         return 0;
