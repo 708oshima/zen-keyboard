@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "zen_aml_rules.h"
+#include "aml_keypress_exit_rules.h"
 #include <dt-bindings/zmk/hid_usage.h>
 #include <dt-bindings/zmk/hid_usage_pages.h>
 #include <dt-bindings/zmk/modifiers.h>
@@ -42,6 +42,6 @@ static unsigned exit_category(uint32_t code, uint8_t held_mods) {
     }
 }
 
-bool zen_aml_should_exit(uint32_t code, uint8_t held_mods) {
+bool aml_should_exit_on_keypress(uint32_t code, uint8_t held_mods) {
     return (exit_category(code, held_mods) & AML_EXIT_ENABLED) != 0;
 }

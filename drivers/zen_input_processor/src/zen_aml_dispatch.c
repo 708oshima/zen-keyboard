@@ -5,7 +5,7 @@
 #include <zmk/matrix.h>
 #include "zen_aml_internal.h"
 #include <zmk/hid.h>
-#include "zen_aml_rules.h"
+#include "aml_keypress_exit_rules.h"
 
 /* In v0.3-zen (30849c7), keymap.c passes the live slot itself to
  * zmk_behavior_invoke_binding. Queued macros, combos, pointing behaviors
@@ -33,7 +33,7 @@ int __wrap_zmk_behavior_invoke_binding(const struct zmk_behavior_binding *bindin
         zen_pair_before_key(event.timestamp);
         /* Sample modifiers after flushing the preceding tap, as in #14. */
         if (ZMK_HID_USAGE_PAGE(key.param1) == HID_USAGE_KEY &&
-            zen_aml_should_exit(key.param1, zmk_hid_get_explicit_mods() |
+            aml_should_exit_on_keypress(key.param1, zmk_hid_get_explicit_mods() |
                                            zmk_hid_get_keyboard_report()->body.modifiers)) {
             zen_aml_exit_owned(event.timestamp);
         }
